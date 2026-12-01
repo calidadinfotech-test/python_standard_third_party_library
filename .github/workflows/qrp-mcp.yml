@@ -1,0 +1,16 @@
+name: qrp-mcp
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: StanimirTenev/qrp-mcp@v0.54.0
+        id: qrp
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ steps.qrp.outputs.sarif }}
+          category: qrp-mcp
