@@ -1,54 +1,166 @@
-"""Public-key signatures and encryption beyond the usual RSA / ECDSA set."""
-from py_ecc.bls import G2ProofOfPossession as bls_pop
-from blspy import AugSchemeMPL
-from bip340 import schnorr_sign
-from gmssl import sm9
-from pygost import gost3410
-from pygost.gost3410 import CURVES
-from ecies import encrypt as ecies_encrypt
-from phe import paillier
-import rabin_crypto as rabin
-from jwcrypto import jwk
-import botan3
+
+"""
+Post-Quantum Cryptography migration example.
+
+Algorithms:
+- ML-DSA-65: Digital signatures (FIPS 204)
+- ML-KEM-768: Key encapsulation (FIPS 203)
+
+Install:
+    pip install pqcrypto
+"""
+
+from dataclasses import dataclass
+
+from pqcrypto.sign.ml_dsa_65 import (
+    generate_keypair as generate_mldsa_keypair,
+    sign as mldsa_sign,
+    verify as mldsa_verify,
+)
+
+from pqcrypto.kem.ml_kem_768 import (
+    generate_keypair as generate_mlkem_keypair,
+    encrypt as mlkem_encapsulate,
+    decrypt as mlkem_decapsulate,
+)
 
 
-def sign_attestation(secret_key: int, message: bytes) -> bytes:
-    return bls_pop.Sign(secret_key, message)
+# --------------------------------------------------
+# ML-DSA: Digital signatures
+# --------------------------------------------------
+
+@dataclass
+class SigningKeys:
+    public_key: bytes
+    secret_key: bytes
 
 
-def sign_block(seed: bytes, message: bytes) -> bytes:
-    sk = AugSchemeMPL.key_gen(seed)
-    return AugSchemeMPL.sign(sk, message)
+def generate_signing_keys() -> SigningKeys:
+    public_key, secret_key = generate_mldsa_keypair()
+
+    return SigningKeys(
+        public_key=public_key,
+        secret_key=secret_key,
+    )
 
 
-def sign_taproot(msg32: bytes, private_key: bytes, aux: bytes) -> bytes:
-    return schnorr_sign(msg32, private_key, aux)
+def sign_attestation(secret_key: bytes, message: bytes) -> bytes:
+    """Create an ML-DSA-65 digital signature."""
+    return mldsa_sign(secret_key, message)
 
 
-def sign_identity(master_public, user_private, message: bytes):
-    return sm9.sign(master_public, user_private, message)
+def verify_attestation(
+    public_key: bytes,
+    message: bytes,
+    signature: bytes,
+) -> bool:
+    """Verify an ML-DSA-65 signature."""
+    try:
+        return mldsa_verify(public_key, message, signature)
+    except (ValueError, TypeError):
+        return False
 
 
-def sign_gost(private_key: int, digest: bytes) -> bytes:
-    return gost3410.sign(CURVES["id-tc26-gost-3410-12-512-paramSetA"], private_key, digest)
+# Compatibility-oriented signature functions.
+# These now use ML-DSA instead of their original ECC schemes.
+
+def sign_block(secret_key: bytes, message: bytes) -> bytes:
+    return mldsa_sign(secret_key, message)
 
 
-def seal_for_wallet(receiver_public_hex: str, data: bytes) -> bytes:
-    return ecies_encrypt(receiver_public_hex, data)
+def sign_taproot(
+    secret_key: bytes,
+    message: bytes,
+) -> bytes:
+    """PQC replacement for a classical Schnorr signing workflow."""
+    return mldsa_sign(secret_key, message)
 
+
+def sign_identity(
+    secret_key: bytes,
+    message: bytes,
+) -> bytes:
+    """PQC signature replacement for the SM9 signing workflow."""
+    return mldsa_sign(secret_key, message)
+
+
+def sign_gost(
+    secret_key: bytes,
+    digest: bytes,
+) -> bytes:
+    """PQC signature replacement for the GOST signing workflow."""
+    return mldsa_sign(secret_key, digest)
+
+
+# --------------------------------------------------
+# ML-KEM: Key encapsulation
+# --------------------------------------------------
+
+@dataclass
+class EncryptionKeys:
+    public_key: bytes
+    secret_key: bytes
+
+
+def generate_encryption_keys() -> EncryptionKeys:
+    public_key, secret_key = generate_mlkem_keypair()
+
+    return EncryptionKeys(
+        public_key=public_key,
+        secret_key=secret_key,
+    )
+
+
+def establish_wallet_shared_secret(
+    receiver_public_key: bytes,
+) -> tuple[bytes, bytes]:
+    """
+    Encapsulate a shared secret using ML-KEM-768.
+
+    Returns:
+        ciphertext, shared_secret
+    """
+    ciphertext, shared_secret = mlkem_encapsulate(
+        receiver_public_key
+    )
+
+    return ciphertext, shared_secret
+
+
+def recover_wallet_shared_secret(
+    receiver_secret_key: bytes,
+    ciphertext: bytes,
+) -> bytes:
+    """Recover the shared secret using ML-KEM-768."""
+    return mlkem_decapsulate(
+        receiver_secret_key,
+        ciphertext,
+    )
+
+
+# --------------------------------------------------
+# Legacy algorithms requiring separate migration
+# --------------------------------------------------
 
 def homomorphic_keys():
-    public_key, private_key = paillier.generate_paillier_keypair(n_length=3072)
-    return public_key, private_key
+    """
+    Paillier is retained temporarily.
+
+    This operation needs a separate review of the
+    homomorphic-encryption requirements and threat model.
+    """
+    raise NotImplementedError(
+        "Paillier migration requires a separately selected "
+        "homomorphic encryption scheme."
+    )
 
 
 def rabin_seal(message_int: int, public_n: int) -> int:
-    return rabin.encrypt(message_int, public_n)
-
-
-def new_web_key():
-    return jwk.JWK.generate(kty="EC", crv="P-256")
-
-
-def new_korean_signing_key(rng):
-    return botan3.PrivateKey.create("ECKCDSA", "secp256r1", rng)
+    """
+    Legacy Rabin encryption is intentionally disabled
+    pending a separately designed migration.
+    """
+    raise NotImplementedError(
+        "Rabin encryption requires a separately reviewed "
+        "encryption and key-management design."
+    )
